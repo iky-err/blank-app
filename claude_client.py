@@ -17,6 +17,9 @@ from anthropic import Anthropic
 MODEL = os.environ.get("ANTHROPIC_MODEL", "claude-sonnet-4-6")
 DEFAULT_MAX_TOKENS = 8000  # 15 chemins d'attaque en JSON dépassent parfois 4000 tokens
 TIMEOUT_S = 180
+# Température basse : réponses plus factuelles et plus stables d'un essai à l'autre,
+# moins d'extrapolations « créatives » sur la situation du client.
+DEFAULT_TEMPERATURE = float(os.environ.get("ANTHROPIC_TEMPERATURE", "0.2"))
 
 
 def _secret(name: str) -> str:
@@ -52,11 +55,13 @@ def _extract_json(text: str) -> str:
     return text[start:end + 1] if end > start else text[start:]
 
 
-def call_claude(system: str, user: str, max_tokens: int = DEFAULT_MAX_TOKENS) -> str:
+def call_claude(system: str, user: str, max_tokens: int = DEFAULT_MAX_TOKENS,
+                temperature: float = DEFAULT_TEMPERATURE) -> str:
     client = get_client()
     resp = client.messages.create(
         model=MODEL,
         max_tokens=max_tokens,
+        temperature=temperature,
         system=system,
         messages=[{"role": "user", "content": user}],
     )
@@ -68,8 +73,9 @@ def call_claude(system: str, user: str, max_tokens: int = DEFAULT_MAX_TOKENS) ->
     return "".join(block.text for block in resp.content if block.type == "text")
 
 
-def call_claude_json(system: str, user: str, max_tokens: int = DEFAULT_MAX_TOKENS):
-    raw_text = call_claude(system, user, max_tokens=max_tokens)
+def call_claude_json(system: str, user: str, max_tokens: int = DEFAULT_MAX_TOKENS,
+                     temperature: float = DEFAULT_TEMPERATURE):
+    raw_text = call_claude(system, user, max_tokens=max_tokens, temperature=temperature)
     try:
         return json.loads(_extract_json(raw_text))
     except json.JSONDecodeError as e:

@@ -18,7 +18,7 @@ from prompts import (
     SOURCES_RISQUE, OBJECTIFS_VISES, NIVEAUX_GRAVITE, NIVEAUX_VRAISEMBLANCE, MAX_SCORE,
     SCENARIOS_REFERENCE, INHERITED_FIELDS,
     format_refs, format_paths, score_scenario, validate_path, validate_scenario,
-    warnings_path, warnings_scenario,
+    warnings_path, warnings_scenario, normalize_analysis,
 )
 
 st.set_page_config(page_title="Formind — Outil EBIOS RM", page_icon="🛡️", layout="wide")
@@ -40,6 +40,12 @@ MAT_DIMS = [
     ("conf", "Conformité & Audit"),
 ]
 MAT_LABELS = {1: "Initial", 2: "Répété", 3: "Défini", 4: "Géré", 5: "Optimisé"}
+# Base des notes de maturité : transmise à l'IA et affichée à l'étape 2, pour que chacun sache
+# d'où vient le niveau (l'outil n'analyse pas lui-même les documents du client).
+MAT_SOURCES = [
+    "Déclaratif client (entretiens)", "Estimation du consultant",
+    "Revue documentaire (PSSI, procédures, contrats…)", "Audit ou évaluation formelle",
+]
 NB_CHEMINS_MIN, NB_CHEMINS_MAX = 1, 20  # au-delà de 20, la réponse de l'IA risque d'être coupée
 BATCH_SIZE = 4  # chemins traités par appel, pour éviter les réponses JSON tronquées
 STATUS_LABELS = {"pending": "🟡 En attente", "validated": "🟢 Validé", "rejected": "🔴 Rejeté"}
@@ -98,11 +104,17 @@ EXEMPLE = [
      "Tentative de fraude au président par e-mail en 2025, détectée par la trésorerie.", "Écrire « Aucun » s'il n'y en a pas."),
     ("État de la menace connu", "Hausse des campagnes de phishing ciblant les fintechs de la région.",
      "Veille, alertes sectorielles, retours du client."),
+    ("Maturité SSI évaluée ? / base de l'évaluation", "Oui — Déclaratif client (entretiens)",
+     "Si la maturité n'a pas été évaluée, laisser l'option désactivée : aucune note n'est alors transmise à l'IA."),
     ("Maturité SSI (5 curseurs, 1 à 5)", "Gouvernance 2 ; Risques 2 ; Protection technique 3 ; Incidents 2 ; Conformité 3",
-     "1 = Initial, 3 = Défini, 5 = Optimisé."),
+     "1 = Initial, 3 = Défini, 5 = Optimisé. Uniquement si la maturité a été évaluée."),
+    ("Documents consultés", "PSSI v2 (2024) ; contrat d'infogérance ; rapport d'audit ISO 27001 (2025).",
+     "Facultatif. L'outil ne lit pas les documents : notez ici ceux qui fondent votre saisie."),
     ("Informations supplémentaires à ajouter",
-     "La DSI est externalisée à 80 % ; ouverture d'une filiale au Sénégal prévue en 2027.",
-     "Tout élément utile qui n'entre dans aucun autre champ : il est transmis à l'IA."),
+     "La DSI est externalisée à 80 % ; cadre contractuel avec l'infogérant insuffisant (pas de clause d'audit) ; "
+     "ouverture d'une filiale au Sénégal prévue en 2027.",
+     "Tout élément utile qui n'entre dans aucun autre champ : il est transmis à l'IA. Soyez précis sur le degré : "
+     "« insuffisant » et « absent » ne sont pas équivalents, l'IA reprend vos termes."),
     ("Nombre de scénarios à générer", "7",
      "Saisie libre de 1 à 20 ; l'IA en propose au moins un par scénario de référence."),
 ]
@@ -156,6 +168,7 @@ defaults = {
     "incidents": "", "menaces": "",
     "equipe_it": "", "equipe_sec": "", "prestataires": "", "projets_recents": "",
     "notes": "",
+    "mat_evaluee": False, "mat_source": MAT_SOURCES[0], "documents": "",
     **{f"mat_{k}": 2 for k, _ in MAT_DIMS},
     "nb_chemins": 7,
     "analysis": None,
@@ -175,7 +188,8 @@ STEP1_KEYS = [
     "nom", "taille", "secteur", "secteur_autre", "perimetre", "valeurs_metier", "biens_supports",
     "evenements_redoutes", "sources_risque", "scenarios_ref", "scenarios_ref_autre", "reglements",
     "reglement_autre", "equipe_it", "equipe_sec", "prestataires", "projets_recents", "incidents",
-    "menaces", "nb_chemins", "notes", *(f"mat_{k}" for k, _ in MAT_DIMS),
+    "menaces", "nb_chemins", "notes", "mat_evaluee", "mat_source", "documents",
+    *(f"mat_{k}" for k, _ in MAT_DIMS),
 ]
 for k in STEP1_KEYS:
     st.session_state[k] = st.session_state[k]
@@ -283,10 +297,13 @@ def get_refs() -> list[dict]:
 
 def build_context() -> str:
     m = st.session_state
-    mat_str = ", ".join(
-        f"{label}: {m[f'mat_{k}']}/5 ({MAT_LABELS[m[f'mat_{k}']]})"
-        for k, label in MAT_DIMS
-    )
+    if m["mat_evaluee"]:
+        mat_str = ", ".join(
+            f"{label}: {m[f'mat_{k}']}/5 ({MAT_LABELS[m[f'mat_{k}']]})"
+            for k, label in MAT_DIMS
+        ) + f" — base de l'évaluation : {m['mat_source']}"
+    else:
+        mat_str = "non évaluée (aucune note fournie : n'en déduis aucun niveau de maturité)"
     regs = list(m["reglements"]) + ([m["reglement_autre"]] if m["reglement_autre"] else [])
     # Le code de l'étude n'est volontairement PAS transmis à l'IA : il n'apporte rien à l'analyse.
     return f"""Organisation: l'organisation étudiée (données anonymisées)
@@ -303,7 +320,10 @@ Incidents passés: {m['incidents'] or 'Aucun signalé'}
 Parties prenantes de l'écosystème: {m['prestataires'] or '?'}
 Projets récents: {m['projets_recents'] or '?'}
 Maturité SSI (indicateur complémentaire, hors EBIOS RM): {mat_str}
-Informations supplémentaires du consultant: {m['notes'] or 'Aucune'}"""
+Documents consultés par le consultant: {m['documents'] or 'Non précisés (cadrage déclaratif)'}
+Informations supplémentaires du consultant: {m['notes'] or 'Aucune'}
+
+Rappel : ce cadrage est une saisie du consultant. Tout ce qui n'y figure pas est inconnu, pas absent."""
 
 
 def wkey(key: str, value) -> str:
@@ -775,8 +795,24 @@ if st.session_state.step == 1:
     st.text_area("État de la menace connu (veille, alertes sectorielles)", key="menaces")
 
     st.markdown("**Maturité SSI** (1 = Initial → 5 = Optimisé) — indicateur complémentaire Formind, hors méthode EBIOS RM")
-    for k, label in MAT_DIMS:
-        st.slider(label, 1, 5, key=f"mat_{k}")
+    st.toggle(
+        "La maturité SSI a été évaluée", key="mat_evaluee",
+        help="Désactivé : aucune note n'est transmise à l'IA, qui n'affichera pas de niveau de maturité. "
+             "Activez-le seulement si les notes reposent sur une évaluation réelle.",
+    )
+    if st.session_state.mat_evaluee:
+        st.selectbox("Base de l'évaluation", MAT_SOURCES, key="mat_source",
+                     help="Indique d'où viennent les notes ; elle est rappelée à côté du niveau affiché à l'étape 2.")
+        for k, label in MAT_DIMS:
+            st.slider(label, 1, 5, key=f"mat_{k}")
+    else:
+        st.caption("Maturité non évaluée : aucune note ne sera transmise à l'IA.")
+    st.text_area(
+        "Documents consultés (facultatif)", key="documents", height=68,
+        placeholder="ex: PSSI v2 (2024), contrat d'infogérance, rapport d'audit ISO 27001 (2025)…",
+        help="L'outil n'analyse pas les documents eux-mêmes : seule votre saisie est transmise à l'IA. "
+             "Cette liste indique sur quoi reposent vos réponses.",
+    )
 
     st.number_input(
         f"Nombre de scénarios à générer ({NB_CHEMINS_MIN} à {NB_CHEMINS_MAX})",
@@ -813,9 +849,8 @@ if st.session_state.step == 1:
         else:
             with st.spinner("Analyse du contexte en cours (environ 20 à 40 secondes)…"):
                 try:
-                    analysis = call_ia(SYSTEM_SCAN, f"Analyse ce contexte:\n\n{build_context()}")
-                    if not isinstance(analysis, dict):
-                        raise ValueError("Format de réponse inattendu (objet attendu).")
+                    analysis = normalize_analysis(
+                        call_ia(SYSTEM_SCAN, f"Analyse ce contexte:\n\n{build_context()}"))
                     st.session_state.analysis = analysis
                     st.session_state.step = 2
                     st.rerun()
@@ -829,22 +864,38 @@ elif st.session_state.step == 2:
     st.subheader(f"🔍 Atelier 1 — Socle de sécurité — {st.session_state.nom}")
 
     niveau = a.get("niveau_global", "Non évalué")
-    niveau_icon = {"Faible": "🔴", "Moyen": "🟡", "Satisfaisant": "🟢", "Bon": "✅"}.get(niveau, "📊")
-    st.info(f"{niveau_icon} **Niveau de maturité SSI estimé : {niveau}**\n\n{a.get('resume', '')}")
+    niveau_icon = {"Faible": "🔴", "Moyen": "🟡", "Satisfaisant": "🟢", "Bon": "✅"}.get(niveau, "⚪")
+    base = a.get("base_evaluation") or ""
+    st.info(f"{niveau_icon} **Niveau de maturité SSI estimé : {niveau}**"
+            + (f"\n\n*Base : {base}*" if base else "") + f"\n\n{a.get('resume', '')}")
+    st.caption("Synthèse construite uniquement à partir de votre saisie à l'étape 1 : l'outil n'analyse pas les "
+               "documents du client. Chaque écart constaté renvoie à l'élément de votre saisie qui le fonde ; "
+               "ce que l'IA suppose sans l'avoir lu est classé en « points à vérifier ».")
+
+    def liste(items, vide):
+        if not items:
+            st.caption(vide)
+        for it in items:
+            st.markdown(f"- {it['texte']}")
+            if it.get("source"):
+                st.caption(f"↳ Source : {it['source']}")
 
     c1, c2, c3 = st.columns(3)
     with c1:
         st.markdown("**✅ Points forts du socle**")
-        for f in a.get("forces", []):
-            st.markdown(f"- {f}")
+        liste(a.get("forces", []), "Aucun point fort mentionné dans la saisie.")
     with c2:
-        st.markdown("**⚠️ Écarts au socle de sécurité**")
-        for g in a.get("gaps", []):
-            st.markdown(f"- {g}")
+        st.markdown("**⚠️ Écarts constatés**")
+        liste(a.get("ecarts", []), "Aucun écart mentionné dans la saisie.")
     with c3:
-        st.markdown("**🎯 Domaines prioritaires**")
-        for p in a.get("priorites", []):
+        st.markdown("**❓ Points à vérifier avec le client**")
+        if not a.get("points_a_verifier"):
+            st.caption("Aucun.")
+        for p in a.get("points_a_verifier", []):
             st.markdown(f"- {p}")
+
+    if a.get("priorites"):
+        st.markdown("**🎯 Domaines prioritaires** : " + " · ".join(a["priorites"]))
 
     if a.get("recommandation"):
         st.warning(f"💡 **À clarifier avec le client avant les ateliers 2 et 3**\n\n{a['recommandation']}")

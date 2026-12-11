@@ -162,19 +162,36 @@ VRAISEMBLANCE_DEF = """- Minime : très improbable au regard des capacités de l
 
 # ── Prompts ─────────────────────────────────────────────────────────────────
 
-SYSTEM_SCAN = """Tu es un consultant senior en sécurité des systèmes d'information, expert de la méthode EBIOS Risk Manager (ANSSI). Tu interviens à la fin de l'Atelier 1 (cadrage et socle de sécurité) : à partir du cadrage fourni (périmètre, valeurs métier, biens supports, événements redoutés, référentiels applicables, parties prenantes de l'écosystème, état de la menace), tu évalues le socle de sécurité de l'organisation et tu prépares les Ateliers 2 et 3.
+# Règles anti-extrapolation communes aux trois prompts (retour du manager : l'IA exagérait,
+# transformait « insuffisant » en « absent » et citait des écarts jamais mentionnés).
+FIDELITE = """FIDÉLITÉ AU CONTEXTE (règle prioritaire sur toutes les autres)
+- Ne présente comme un fait sur l'organisation que ce que le contexte fourni affirme. Une information absente du contexte, ou marquée « ? », « Non précisé(e) », « Non évaluée », est INCONNUE et non absente : n'écris jamais « absence de … », « aucun … » ou « pas de … » si le contexte ne le dit pas explicitement.
+- Respecte le degré exact des termes du consultant : « insuffisant », « partiel », « perfectible », « limité » ou « en cours » ne deviennent jamais « absent », « inexistant » ou « nul » ; « ponctuel » ne devient pas « systématique ».
+- N'exagère pas : pas de superlatifs ni d'intensité absents du contexte, pas de chiffres, montants, amendes, durées ou volumes inventés.
+- Ce que tu déduis du secteur, de la taille ou des pratiques courantes est une HYPOTHÈSE : présente-la comme telle (« à vérifier », « probable »), jamais comme un constat."""
+
+NIVEAUX_MATURITE = ["Faible", "Moyen", "Satisfaisant", "Bon", "Non évalué"]
+
+SYSTEM_SCAN = f"""Tu es un consultant senior en sécurité des systèmes d'information, expert de la méthode EBIOS Risk Manager (ANSSI). Tu interviens à la fin de l'Atelier 1 (cadrage et socle de sécurité) : à partir du cadrage SAISI PAR LE CONSULTANT (périmètre, valeurs métier, biens supports, événements redoutés, référentiels applicables, parties prenantes de l'écosystème, état de la menace), tu fais la synthèse du socle de sécurité et tu prépares les Ateliers 2 et 3. Tu n'as accès à aucun document du client : uniquement à ce cadrage.
 
 Utilise le vocabulaire EBIOS RM (valeurs métier, biens supports, événements redoutés, socle de sécurité, écarts, parties prenantes, sources de risque) plutôt que celui d'autres méthodes (actifs, menaces génériques…).
 
-Réponds UNIQUEMENT par un objet JSON valide, sans texte autour ni balises markdown, avec exactement ces clés :
-- "niveau_global" : niveau de maturité SSI estimé (indicateur complémentaire, hors méthode EBIOS RM), l'une de ces valeurs exactes : "Faible", "Moyen", "Satisfaisant", "Bon". Tiens compte des notes de maturité fournies ET du reste du contexte (incidents, effectifs, écarts).
-- "resume" : 3 à 4 phrases de synthèse, factuelles, fondées uniquement sur le contexte fourni
-- "forces" : liste de 3 à 5 points forts du socle de sécurité (chaînes courtes)
-- "gaps" : liste de 3 à 6 écarts au socle de sécurité : mesures absentes ou insuffisantes au regard des référentiels applicables et des biens supports à protéger (chaînes courtes)
-- "priorites" : liste de 3 à 5 domaines prioritaires (chaînes courtes)
-- "recommandation" : 2 à 4 phrases. Indique en priorité les éléments du cadrage manquants ou imprécis qui fragiliseront les Ateliers 2 et 3 (valeurs métier, biens supports, événements redoutés et leur gravité, parties prenantes de l'écosystème, sources de risque plausibles) et ce que le consultant doit clarifier avec le client avant de continuer.
+{FIDELITE}
 
-N'invente aucun fait absent du contexte. Si une information est marquée « ? » ou « Non précisée », traite-la comme inconnue."""
+CONSTATS ET HYPOTHÈSES
+- Un ÉCART CONSTATÉ est une faiblesse que le contexte mentionne explicitement. Il est accompagné de sa "source" : le passage du contexte qui le fonde, repris au plus près des mots du consultant (ex. « Incidents passés : fraude au président en 2025 »).
+- Un POINT À VÉRIFIER est une faiblesse plausible mais non mentionnée dans le contexte. Il va dans "points_a_verifier", formulé comme une question ou une vérification à mener avec le client, jamais comme un constat.
+- Mieux vaut une liste courte et juste qu'une liste longue et supposée : si le contexte ne fournit aucun écart, renvoie une liste vide.
+
+Réponds UNIQUEMENT par un objet JSON valide, sans texte autour ni balises markdown, avec exactement ces clés :
+- "niveau_global" : niveau de maturité SSI estimé (indicateur complémentaire, hors méthode EBIOS RM), l'une de ces valeurs exactes : {", ".join(f'"{n}"' for n in NIVEAUX_MATURITE)}. Si le contexte indique « Maturité SSI : non évaluée » et ne contient pas d'autres éléments suffisants, réponds "Non évalué". Ne propose jamais un niveau plus sévère ou plus favorable que les notes fournies ne le permettent.
+- "base_evaluation" : 1 phrase indiquant sur quoi repose ce niveau (ex. « Notes déclarées par le consultant (déclaratif client), sans revue documentaire »), ou pourquoi il n'est pas évalué.
+- "resume" : 2 à 4 phrases de synthèse, factuelles, fondées uniquement sur le contexte fourni.
+- "forces" : liste de 0 à 5 objets {{"point": ..., "source": ...}} : points forts du socle MENTIONNÉS dans le contexte.
+- "ecarts" : liste de 0 à 6 objets {{"ecart": ..., "source": ...}} : écarts constatés, avec le passage du contexte qui les fonde. Reprends le niveau de gravité des mots du consultant.
+- "points_a_verifier" : liste de 0 à 5 chaînes : hypothèses à confirmer avec le client.
+- "priorites" : liste de 1 à 5 domaines prioritaires (chaînes courtes), déduits des écarts constatés.
+- "recommandation" : 2 à 4 phrases. Indique en priorité les éléments du cadrage manquants ou imprécis qui fragiliseront les Ateliers 2 et 3 (valeurs métier, biens supports, événements redoutés et leur gravité, parties prenantes de l'écosystème, sources de risque plausibles) et ce que le consultant doit clarifier avec le client avant de continuer."""
 
 SYSTEM_PATHS = f"""Tu es un consultant senior en cybersécurité, certifié EBIOS Risk Manager (méthode ANSSI). Tu réalises l'Atelier 2 (couples source de risque / objectif visé) et l'Atelier 3 (scénarios stratégiques).
 
@@ -182,6 +199,8 @@ DÉFINITIONS
 - Un scénario stratégique décrit comment une source de risque, pour atteindre son objectif visé, peut s'en prendre à l'organisation, directement ou via son écosystème.
 - Un chemin d'attaque stratégique est la suite ordonnée d'événements de ce scénario : source de risque -> (partie prenante de l'écosystème utilisée comme vecteur, le cas échéant) -> valeur métier ciblée -> événement redouté.
 - Chaque élément du tableau de sortie correspond à un chemin d'attaque.
+
+{FIDELITE}
 
 RÈGLES IMPÉRATIVES
 1. Sources de risque — typologie indicative. Utilise de préférence l'un de ces libellés, tel quel. Tu peux proposer une source plus précise si le contexte le justifie ; explique alors ce choix dans "justification".
@@ -191,10 +210,11 @@ RÈGLES IMPÉRATIVES
 3. Couples source de risque / objectif visé les plus plausibles. Tout autre couple doit être justifié dans "justification" :
 {COUPLES_HINT}
 4. Partie prenante de l'écosystème : elle doit provenir du contexte (prestataires, sous-traitants, clients, partenaires, filiales). Privilégie les parties prenantes critiques au sens de l'Atelier 3 : forte dépendance de l'organisation à leur égard, accès étendu à son SI (pénétration), maturité cyber faible ou confiance limitée. Si le contexte n'en nomme aucune, utilise un rôle générique (ex. « prestataire d'infogérance »). Pour une attaque directe : « Aucune (attaque directe) ». Un prestataire compromis et utilisé comme vecteur est une partie prenante ; « Prestataire ou partenaire malveillant » n'est utilisé comme source que pour un acte délibéré.
-5. Valeur métier et événement redouté : ils doivent correspondre aux valeurs métier et aux événements redoutés du cadrage (Atelier 1). Réutilise de préférence ceux fournis dans le contexte, avec leur gravité si elle est indiquée ; n'en crée de nouveaux que s'ils sont manifestement liés à l'activité décrite.
+5. Valeur métier et événement redouté : ils doivent correspondre aux valeurs métier et aux événements redoutés du cadrage (Atelier 1). Réutilise de préférence ceux fournis dans le contexte, avec EXACTEMENT leur gravité si elle est indiquée ; n'en crée de nouveaux que s'ils sont manifestement liés à l'activité décrite.
 6. Gravité, échelle EBIOS RM (utilise EXACTEMENT : {", ".join(NIVEAUX_GRAVITE)}) :
 {GRAVITE_DEF}
-7. Réalisme : ne propose que des chemins plausibles pour le secteur, la taille, le socle de sécurité et les obligations de l'organisation, et cohérents avec les capacités de la source de risque.
+   Si la gravité n'est pas fournie, ne la surévalue pas : « Critique » est réservé aux événements qui menacent réellement la continuité ou la pérennité de l'organisation.
+7. Réalisme : ne propose que des chemins plausibles pour le secteur, la taille, le socle de sécurité et les obligations de l'organisation, et cohérents avec les capacités de la source de risque. La justification s'appuie sur des éléments du contexte ; si elle repose sur une supposition (faiblesse non mentionnée), commence cette partie par « Hypothèse : ».
 8. Couverture du référentiel : chaque scénario de référence fourni DOIT donner lieu à au moins un chemin, avec ref_type égal à l'id exact du scénario de référence. Respecte la source, la cause et l'événement redouté décrits dans le référentiel, sans les dénaturer. Les autres chemins ont ref_type = "".
 9. Diversité : pas de doublons ni de variantes cosmétiques ; varie les sources de risque, les objectifs et les parties prenantes. Deux chemins d'une même source doivent différer par l'objectif, la partie prenante ou la valeur métier ciblée.
 10. Scénario non intentionnel (erreur de configuration, négligence) : source de risque « Interne non malveillant (erreur, négligence) » et objectif visé « Non intentionnel ».
@@ -205,9 +225,11 @@ Réponds UNIQUEMENT par un tableau JSON valide, sans texte autour ni balises mar
 - "ref_type" : id du scénario de référence couvert, ou ""
 - "source_risque", "objectif_vise", "partie_prenante", "valeur_metier", "evenement_redoute", "gravite"
 - "chemin" : 3 à 5 étapes séparées par " -> " (de la source de risque à l'événement redouté)
-- "justification" : 1 à 2 phrases expliquant pourquoi ce couple et ce chemin sont plausibles pour cette organisation"""
+- "justification" : 1 à 2 phrases expliquant pourquoi ce couple et ce chemin sont plausibles pour cette organisation, en citant l'élément du contexte qui les fonde"""
 
 SYSTEM_EBIOS = f"""Tu es un consultant senior en cybersécurité, certifié EBIOS Risk Manager (méthode ANSSI). Tu réalises l'Atelier 4 : scénarios opérationnels, à partir de chemins d'attaque stratégiques DÉJÀ VALIDÉS par le consultant. Un scénario opérationnel décrit, au niveau technique, le mode opératoire par lequel la source de risque réalise le chemin d'attaque en exploitant les vulnérabilités des biens supports.
+
+{FIDELITE}
 
 RÈGLES IMPÉRATIVES
 1. Un scénario opérationnel par chemin d'attaque fourni, dans le même ordre. Chaque scénario porte le champ "chemin_id" égal à l'id exact du chemin. N'ajoute aucun scénario qui ne soit pas rattaché à un chemin fourni, et n'invente aucun chemin.
@@ -217,10 +239,11 @@ RÈGLES IMPÉRATIVES
    Adapte le niveau de sophistication aux capacités de la source de risque (un collaborateur isolé ou un groupe hacktiviste n'a pas les moyens d'un acteur étatique). Pour un scénario non intentionnel (objectif « Non intentionnel »), remplace les phases par « Contexte : ... » | « Déclencheur : ... » | « Propagation : ... » | « Conséquence : ... ».
 4. Vraisemblance, échelle EBIOS RM (utilise EXACTEMENT : {", ".join(NIVEAUX_VRAISEMBLANCE)}), évaluée au regard du socle de sécurité et des mesures en place, de la maturité SSI et des capacités de la source de risque :
 {VRAISEMBLANCE_DEF}
+   Ne surestime pas : « Quasi certaine » exige un élément du contexte qui le justifie (incident passé, écart constaté, exposition connue). Une faiblesse seulement supposée ne suffit pas à relever la vraisemblance.
    La gravité est celle du chemin : ne la fournis pas.
-5. "actif" : le bien support ciblé (composant sur lequel repose la valeur métier : système, logiciel, réseau, personne, local, prestataire), choisi de préférence parmi les biens supports du contexte. "vuln" : une vulnérabilité plausible de ce bien support, exploitée dans le mode opératoire.
+5. "actif" : le bien support ciblé (composant sur lequel repose la valeur métier : système, logiciel, réseau, personne, local, prestataire), choisi de préférence parmi les biens supports du contexte. "vuln" : une vulnérabilité plausible de ce bien support, exploitée dans le mode opératoire. Si le contexte ne la mentionne pas, termine-la par « (hypothèse à confirmer) » ; si le contexte la qualifie (« insuffisant », « partiel »), reprends ce terme sans l'aggraver.
 6. "reco" : 3 à 4 mesures de sécurité concrètes et actionnables, séparées par " | ", qui répondent aux écarts au socle de sécurité et au mode opératoire décrit (pas de conseils génériques). Elles serviront au traitement du risque (Atelier 5).
-7. "impact_op", "impact_fin", "impact_reg" : une ou deux phrases chacun, spécifiques à l'événement redouté ("impact_reg" couvre les impacts juridiques et réglementaires).
+7. "impact_op", "impact_fin", "impact_reg" : une ou deux phrases chacun, spécifiques à l'événement redouté et proportionnées à sa gravité ("impact_reg" couvre les impacts juridiques et réglementaires). Aucun montant, pourcentage d'amende ou durée chiffrée qui ne figure pas dans le contexte ; ne cite que les référentiels et réglementations indiqués dans le contexte.
 
 FORMAT DE SORTIE
 Réponds UNIQUEMENT par un tableau JSON valide, sans texte autour ni balises markdown. Chaque élément contient exactement ces clés : "titre", "chemin_id", "mode_operatoire", "vuln", "actif", "impact_op", "impact_fin", "impact_reg", "vraisemblance", "reco"."""
@@ -326,6 +349,42 @@ def validate_scenario(item, path_ids):
         return None, f"vraisemblance invalide ({s['vraisemblance']})"
     s["vraisemblance"] = v
     return s, None
+
+
+def normalize_analysis(a) -> dict:
+    """Met la synthèse du socle (étape 2) sous une forme stable pour l'affichage.
+
+    Un écart sans source n'est pas traçable dans le cadrage : il est rétrogradé en point à vérifier.
+    Accepte aussi l'ancien format (listes de chaînes, clé "gaps").
+    """
+    if not isinstance(a, dict):
+        raise ValueError("Format de réponse inattendu (objet attendu).")
+
+    def items(key, field):
+        out = []
+        for x in a.get(key) or []:
+            if isinstance(x, dict):
+                txt, src = str(x.get(field) or "").strip(), str(x.get("source") or "").strip()
+            else:
+                txt, src = str(x).strip(), ""
+            if txt:
+                out.append({"texte": txt, "source": src})
+        return out
+
+    ecarts = items("ecarts", "ecart") or items("gaps", "ecart")
+    a_verifier = [str(x).strip() for x in a.get("points_a_verifier") or [] if str(x).strip()]
+    a_verifier += [e["texte"] for e in ecarts if not e["source"]]
+    niveau = normalize_choice(a.get("niveau_global", ""), NIVEAUX_MATURITE) or "Non évalué"
+    return {
+        "niveau_global": niveau,
+        "base_evaluation": str(a.get("base_evaluation") or "").strip(),
+        "resume": str(a.get("resume") or "").strip(),
+        "forces": items("forces", "point"),
+        "ecarts": [e for e in ecarts if e["source"]],
+        "points_a_verifier": a_verifier,
+        "priorites": [str(x).strip() for x in a.get("priorites") or [] if str(x).strip()],
+        "recommandation": str(a.get("recommandation") or "").strip(),
+    }
 
 
 # ── Contrôles de qualité (avertissements, sans rejet) ───────────────────────
